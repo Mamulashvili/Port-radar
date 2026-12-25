@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Port Radar">
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#12305c"/>
+  <path d="M492 532V242A290 290 0 0 1 782 532Z" fill="#2a62ab"/>
+  <g fill="none" stroke="#8fc7ff" stroke-width="40">
+    <circle cx="492" cy="532" r="290"/>
+    <circle cx="492" cy="532" r="150"/>
+  </g>
+  <circle cx="492" cy="532" r="46" fill="#fff"/>
+  <rect x="558" y="218" width="286" height="226" rx="58" fill="#ff8a4c" stroke="#12305c" stroke-width="36"/>
+  <rect x="612" y="278" width="178" height="30" rx="15" fill="#12305c"/>
+  <rect x="612" y="334" width="106" height="30" rx="15" fill="#12305c"/>
+</svg>
