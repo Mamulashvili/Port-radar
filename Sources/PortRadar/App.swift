@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var columnsWatch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        replaceOlderCopies()
         UserDefaults.standard.register(defaults: ["columns": 3])
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self
@@ -33,13 +34,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         place()
         panel.delegate = self
         panel.orderFrontRegardless()
-        store.boardIsVisible = { [weak self] in self?.panel.occlusionState.contains(.visible) ?? false }
+        store.boardIsVisible = { [weak self] in self.map { Debug.assumesVisible || $0.popover.isShown || $0.panel.occlusionState.contains(.visible) } ?? false }
         store.onChange = { [weak self] in self?.refresh() }
         columnsWatch = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: RunLoop.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
         NotificationCenter.default.addObserver(self, selector: #selector(keepOnScreen), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         refresh()
         store.run()
+    }
+
+    /// Two copies would draw two boards and cost twice as much, so the one just opened wins.
+    private func replaceOlderCopies() {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        for copy in NSRunningApplication.runningApplications(withBundleIdentifier: id) where copy.processIdentifier != getpid() { copy.terminate() }
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        if panel.occlusionState.contains(.visible) { store.scanNow() }
     }
 
     private func refresh() {
@@ -82,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let button = item.button else { return }
         if popover.isShown { return popover.performClose(nil) }
         NSApp.activate()
+        store.scanNow()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 

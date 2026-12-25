@@ -23,6 +23,8 @@ final class Site: ObservableObject, Identifiable {
     @Published var previewPath: String
     @Published var hidden = false
     @Published var portHolder: String?
+    /// Why the last start did not work, when that is known.
+    var startProblem: String?
     var server: DevServer?
     var command: SavedCommand?
     var lastSeen = Date()
@@ -31,6 +33,9 @@ final class Site: ObservableObject, Identifiable {
     var probing = false
     var needsShot = false
     var lastShot = Date.distantPast
+    var changedAt = Date.distantPast
+    var lookAgain: Date?
+    var failedShots = 0
     var watcher: FolderWatcher?
     var overlayError: SiteError?
     var httpError: SiteError?
@@ -46,6 +51,9 @@ final class Site: ObservableObject, Identifiable {
         switch state { case .broken, .notAnswering, .failedToStart: true; default: false }
     }
     var isRunning: Bool { server != nil }
+    var container: ContainerRef? { server?.container?.ref ?? command?.container }
+    /// Nil for a container that shares no folder with this Mac.
+    var folder: String? { root.hasPrefix("/") ? root : nil }
 
     func set(_ new: SiteState) {
         guard new != state else { return }
@@ -56,7 +64,7 @@ final class Site: ObservableObject, Identifiable {
 
     func reset() {
         image = nil; responseText = nil; overlayError = nil; httpError = nil; latency = nil
-        needsShot = false; lastShot = .distantPast; watcher = nil
+        needsShot = false; lastShot = .distantPast; watcher = nil; lookAgain = nil; failedShots = 0
     }
 
     /// Combines what the page shows with what the server answered.

@@ -9,17 +9,31 @@ A live board of your local sites, on the macOS desktop. Each card shows the real
     scripts/bundle.sh
     open "dist/Port Radar.app"
 
-Needs macOS 14 or later, and Xcode to build. The app has no Dock icon: look for the cards icon in the menu bar.
+Needs macOS 14 or later, and Xcode to build. The app has no Dock icon: look for the radar icon in the menu bar.
 
 ## What it does
 
-- Finds dev servers every 2 seconds and names them by project and git branch.
+- Finds dev servers every 2 seconds, or every 6 while windows cover the board, and names them by project and git branch.
+- Finds apps in Docker containers too.
 - Shows a sharp preview of each page, retaken whenever your code changes.
 - Shows Vite and Next.js errors with the file and line. **Open file** opens your editor there.
 - Shows "Error 500" for any other server whose home page fails.
 - **Stop** asks the whole server to quit, including `npm run dev`. If it refuses, you choose whether to force it.
 - **Start** runs a stopped site's command again. Output goes to `~/Library/Logs/PortRadar`.
 - Drag the board anywhere. Right-click a card to preview a different page, hide it, or open its log.
+
+## Docker
+
+Any running container that publishes a port gets a card, with the same previews and Vite or Next.js errors. It is tested with Docker Desktop. OrbStack, Colima and Rancher Desktop use the same local socket and should work, but have not been tried.
+
+- **Name and branch** come from the folder shared with the container, or else from its Compose project.
+- **Previews update when you edit code** if the container shares your folder. Otherwise it runs a copy, and changes only when you rebuild it.
+- **Stop** and **Start** act on that one container. Docker gives it 10 seconds to quit, then ends it.
+- **Open log** shows the container's last 1,000 lines.
+- **Databases and queues**, such as Postgres and Redis, are listed in the menu under other ports.
+- A container removed with `docker compose down` leaves the board, and returns when you start it again.
+
+Port Radar talks to Docker only while one of its ports is open: when a port changes, and otherwise every 15 seconds.
 
 ## Good to know
 

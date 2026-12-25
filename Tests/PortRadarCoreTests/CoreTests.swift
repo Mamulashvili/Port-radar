@@ -40,7 +40,7 @@ final class CoreTests: XCTestCase {
         let servers = classify([process(1, parent: 0, name: "launchd"), process(10, parent: 1, group: 10, name: "zsh"),
                                 process(50, parent: 10, name: "npm"), process(51, parent: 50, name: "node"), process(52, parent: 51, name: "node")],
                                [(3000, 52)], [10: ["-zsh"]])
-        XCTAssertEqual(servers.first?.top.pid, 50)
+        XCTAssertEqual(servers.first?.top?.pid, 50)
         XCTAssertEqual(Set(servers.first?.members.map(\.pid) ?? []), [50, 51, 52])
         XCTAssertEqual(servers.first?.project.name, "shop")
     }
@@ -49,20 +49,20 @@ final class CoreTests: XCTestCase {
         try write("package.json", "{}")
         let servers = classify([process(50, parent: 1, name: "node"), process(51, parent: 50, name: "zsh"), process(52, parent: 51, name: "node")],
                                [(3000, 52)], [50: ["node", "/usr/local/bin/claude"], 51: ["zsh", "-c", "npm run dev"]])
-        XCTAssertEqual(servers.first?.top.pid, 51)
+        XCTAssertEqual(servers.first?.top?.pid, 51)
     }
 
     func testNeverIncludesAnInteractiveShellInTheSameGroup() throws {
         try write("package.json", "{}")
         let servers = classify([process(50, parent: 1, name: "zsh"), process(51, parent: 50, name: "node")], [(3000, 51)], [50: ["-zsh"]])
-        XCTAssertEqual(servers.first?.top.pid, 51)
+        XCTAssertEqual(servers.first?.top?.pid, 51)
     }
 
     func testStopsOneOfTwoServersUnderASharedRunner() throws {
         try write("package.json", "{}")
         let servers = classify([process(50, parent: 1, name: "node"), process(51, parent: 50, name: "node"), process(52, parent: 50, name: "node")],
                                [(3000, 51), (3001, 52)], [:])
-        XCTAssertEqual(servers.map(\.top.pid), [51, 52])
+        XCTAssertEqual(servers.map(\.top?.pid), [51, 52])
     }
 
     func testDatabasesAndAppsAreNotDevServers() throws {
@@ -180,6 +180,60 @@ final class CoreTests: XCTestCase {
     func testWatchRootIsTheRepository() throws {
         try write(".git/HEAD", "ref: refs/heads/main"); try write("apps/web/package.json", "{}")
         XCTAssertEqual(Project.watchRoot(folder.path + "/apps/web", home: "/nowhere"), folder.path)
+    }
+
+    // MARK: Docker
+
+    private func container(_ name: String, image: String = "app", _ ports: [Int: Int], mounts: [Container.Mount] = [], compose: String? = nil, service: String? = nil) -> Container {
+        Container(id: name + "-id", ref: ContainerRef(name: name, socket: "/x"), image: image, ports: ports, mounts: mounts,
+                  composeProject: compose == nil ? nil : "shop", composeFolder: compose, service: service)
+    }
+    private func others(_ ports: Int...) -> [OtherPort] { ports.map { OtherPort(port: $0, name: "com.docker.backend") } }
+
+    func testReadsDockersContainerList() throws {
+        let json = """
+        {"Id":"abc","Names":["/shop-web-1"],"Image":"shop-web","Ports":[{"IP":"0.0.0.0","PrivatePort":80,"PublicPort":3000,"Type":"tcp"},
+        {"IP":"::","PrivatePort":80,"PublicPort":3000,"Type":"tcp"},{"PrivatePort":9229,"Type":"tcp"}],
+        "Labels":{"com.docker.compose.service":"web","com.docker.compose.project.working_dir":"/w"},
+        "Mounts":[{"Type":"bind","Source":"/host_mnt/Users/me/shop","Destination":"/app"},{"Type":"volume","Source":"/v","Destination":"/app/node_modules"}]}
+        """
+        let item = try XCTUnwrap(Container(try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]), socket: "/s"))
+        XCTAssertEqual(item.ref, ContainerRef(name: "shop-web-1", socket: "/s"))
+        XCTAssertEqual(item.ports, [3000: 80])
+        XCTAssertEqual(item.mounts, [.init(source: "/Users/me/shop", destination: "/app")])
+        XCTAssertEqual(item.service, "web")
+    }
+
+    func testContainersBecomeCardsAndDatabasesDoNot() throws {
+        try write("web/package.json", #"{"name":"shop-web"}"#); try write("compose.yml", "")
+        let root = folder.path
+        let result = Servers.adding([
+            container("web", [3000: 80], mounts: [.init(source: root + "/web", destination: "/app")], compose: root, service: "web"),
+            container("api", [4000: 80, 4001: 9229], compose: root, service: "api"), container("admin", [4100: 80], compose: root, service: "admin"),
+            container("db", image: "docker.io/library/postgres:15@sha256:ff", [5432: 5432], compose: root),
+            container("cache", image: "my-cache", [6400: 6379]), container("solo", [4200: 80]), container("closed", [4300: 80]),
+        ], to: [], others(3000, 4000, 4001, 4100, 4200, 5432, 6400), home: "/nowhere")
+        XCTAssertEqual(result.servers.map(\.port), [3000, 4000, 4100, 4200])
+        XCTAssertEqual(result.servers.map(\.project.name), ["shop-web", "shop api", "shop admin", "solo"])
+        XCTAssertEqual(result.servers.map(\.project.root), [root + "/web", root, root, "docker:solo"])
+        XCTAssertEqual(result.others.map(\.name), ["api, Docker", "db, Docker", "cache, Docker"])
+        XCTAssertEqual(SavedCommand(result.servers[0])?.container?.name, "web")
+    }
+
+    func testContainerPathsBecomePathsHere() {
+        let item = container("web", [3000: 80], mounts: [.init(source: "/Users/me/shop", destination: "/app"), .init(source: "/Users/me/lib", destination: "/app/lib")])
+        XCTAssertEqual(item.hostPaths(in: "/app/src/a.ts:3:1 and (/app/lib/b.ts) but ./app/page.js and /srv/app/c.ts"),
+                       "/Users/me/shop/src/a.ts:3:1 and (/Users/me/lib/b.ts) but ./app/page.js and /srv/app/c.ts")
+    }
+
+    func testDockerLogHeadersAreRemoved() {
+        XCTAssertEqual(Docker.plainLog(Data([1, 0, 0, 0, 0, 0, 0, 3] + Array("hi\n".utf8) + [2, 0, 0, 0, 0, 0, 0, 2] + Array("no".utf8))), Data("hi\nno".utf8))
+        XCTAssertEqual(Docker.plainLog(Data("plain terminal text".utf8)), Data("plain terminal text".utf8))
+    }
+
+    func testOldSavedCommandsStillLoad() throws {
+        let old = try JSONDecoder().decode(SavedCommand.self, from: Data(#"{"arguments":["npm","run","dev"],"directory":"/x"}"#.utf8))
+        XCTAssertNil(old.container)
     }
 
     func testQuoting() {

@@ -3,14 +3,28 @@ import Foundation
 public struct DevServer: Hashable, Sendable, Identifiable {
     public let port: Int
     public let project: Project
-    public let listener: ProcessSnapshot
-    /// The outermost process that belongs to this server, such as `npm run dev`.
-    public let top: ProcessSnapshot
-    /// Everything that stops with it, `top` first.
+    /// Everything that stops with it, outermost first, such as `npm run dev`. Empty for a container.
     public let members: [ProcessSnapshot]
+    public let container: Container?
+    /// Changes whenever the server is a new one, even on the same port.
+    public let instance: String
+
+    /// The outermost process that belongs to this server.
+    public var top: ProcessSnapshot? { members.first }
+
+    init(port: Int, project: Project, listener: ProcessSnapshot, members: [ProcessSnapshot]) {
+        self.port = port; self.project = project; self.members = members
+        container = nil
+        instance = "\(listener.pid) \(listener.started)"
+    }
+    init(port: Int, project: Project, container: Container) {
+        self.port = port; self.project = project; self.container = container
+        members = []
+        instance = container.id
+    }
 
     public var id: String { DevServer.id(root: project.root, port: port) }
-    public var memory: UInt64 { members.reduce(0) { $0 + $1.memory } }
+    public var memory: UInt64 { container?.memory ?? members.reduce(0) { $0 + $1.memory } }
     public static func id(root: String, port: Int) -> String { "\(root):\(port)" }
 }
 
@@ -51,7 +65,7 @@ public enum Servers {
                 continue
             }
             let top = topProcess(process, scan: scan, children: children, listening: listening, command: command)
-            let server = DevServer(port: item.port, project: project, listener: process, top: top,
+            let server = DevServer(port: item.port, project: project, listener: process,
                                    members: [top] + descendants(of: top.pid, children: children))
             // Forked workers share one port; keep the version that covers the most processes.
             if server.members.count > servers[server.id]?.members.count ?? 0 { servers[server.id] = server }

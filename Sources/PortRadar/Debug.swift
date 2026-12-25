@@ -10,7 +10,9 @@ enum Debug {
     private static let only = environment["PORTRADAR_ONLY"]
     private static let folder = environment["PORTRADAR_TEST_DIR"].map(URL.init(fileURLWithPath:))
     static var isFiltering: Bool { only != nil }
-    static func includes(_ server: DevServer) -> Bool { only.map { server.project.root.hasPrefix($0) } ?? true }
+    /// Keeps test timing the same whether or not windows cover the board.
+    static let assumesVisible = environment["PORTRADAR_VISIBLE"] != nil
+    static func includes(_ server: DevServer) -> Bool { only.map { $0.split(separator: ",").contains { server.project.root.hasPrefix($0) } } ?? true }
 
     static func record(_ overlay: [String: String]?) {
         guard let folder, let overlay else { return }
@@ -68,6 +70,7 @@ enum Debug {
     }
     #else
     static let isFiltering = false
+    static let assumesVisible = false
     static func includes(_ server: DevServer) -> Bool { true }
     static func tick(_ store: Store) {}
     static func record(_ overlay: [String: String]?) {}

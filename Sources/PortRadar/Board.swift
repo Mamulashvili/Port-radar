@@ -78,8 +78,8 @@ struct CardView: View {
             }
             if site.isRunning { Button("Refresh preview") { store.refreshPreview(site) } }
             Button("Preview a different page…") { askForPage() }
-            Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: site.root)) }
-            if FileManager.default.fileExists(atPath: site.log.path) { Button("Open log") { NSWorkspace.shared.open(site.log) } }
+            if let folder = site.folder { Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) } }
+            if site.container != nil || FileManager.default.fileExists(atPath: site.log.path) { Button("Open log") { store.openLog(site) } }
             Divider()
             Button("Hide from desktop") { store.toggleHidden(site) }
             if !site.isRunning { Button("Forget this site") { store.forget(site) } }
@@ -104,7 +104,8 @@ struct CardView: View {
     }
 
     private var details: String {
-        let place = site.branch ?? (site.root as NSString).lastPathComponent
+        let folder = site.branch ?? site.folder.map { ($0 as NSString).lastPathComponent }
+        let place = [folder, site.container == nil ? nil : "Docker"].compactMap { $0 }.joined(separator: ", ")
         guard site.isRunning else { return place }
         return place + ", " + memory
     }
@@ -123,8 +124,9 @@ struct CardView: View {
             }
             switch site.state {
             case .broken(let error): ErrorPane(title: error.title, place: place(error), message: error.message)
-            case .notAnswering: ErrorPane(title: "No answer", place: nil, message: "It is still running and holding the port.")
-            case .failedToStart: ErrorPane(title: "Didn't start", place: nil, message: "Right-click the card to open the log.")
+            case .notAnswering: ErrorPane(title: "No answer", place: nil, message: site.container == nil ? "It is still running and holding the port."
+                : "The container is running, but nothing inside it answers. Right-click the card to open its log.")
+            case .failedToStart: ErrorPane(title: "Didn't start", place: nil, message: site.startProblem ?? "Right-click the card to open the log.")
             case .stopped: Text("Not running").font(.system(size: 13)).foregroundStyle(.secondary)
             default:
                 if site.image == nil {

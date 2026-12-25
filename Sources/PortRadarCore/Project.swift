@@ -5,6 +5,18 @@ public struct Project: Hashable, Sendable {
     public let name: String
     public let branch: String?
 
+    init(root: String, name: String, branch: String?) { self.root = root; self.name = name; self.branch = branch }
+
+    /// A Compose folder with no package.json or similar in it.
+    init(folder: String) {
+        self.init(root: folder, name: (folder as NSString).lastPathComponent, branch: Self.branch(from: URL(fileURLWithPath: folder)))
+    }
+
+    /// A container that shares no folder with this Mac. Its root is a label, not a path.
+    init(container: String) { self.init(root: "docker:" + container, name: container, branch: nil) }
+
+    func named(_ name: String) -> Project { Project(root: root, name: name, branch: branch) }
+
     static let markers = ["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "requirements.txt", "manage.py",
                           "Gemfile", "composer.json", "mix.exs", "deno.json", "pom.xml", "build.gradle", "index.html"]
 

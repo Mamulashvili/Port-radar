@@ -65,11 +65,17 @@ public struct SavedCommand: Codable, Hashable, Sendable {
     public let arguments: [String]
     public let directory: String
     public let port: String?
-    public init(arguments: [String], directory: String, port: String?) {
-        self.arguments = arguments; self.directory = directory; self.port = port
+    /// Set when starting means asking Docker, not running `arguments`.
+    public let container: ContainerRef?
+    public init(arguments: [String], directory: String, port: String?, container: ContainerRef? = nil) {
+        self.arguments = arguments; self.directory = directory; self.port = port; self.container = container
     }
     public init?(_ server: DevServer) {
-        guard let command = ProcessTable.command(server.top.pid) else { return nil }
+        if let container = server.container {
+            self.init(arguments: ["docker", "start", container.ref.name], directory: server.project.root, port: nil, container: container.ref)
+            return
+        }
+        guard let top = server.top, let command = ProcessTable.command(top.pid) else { return nil }
         var arguments = command.arguments
         // npm retitles itself as one string, "npm run dev".
         if arguments.count == 1, arguments[0].contains(" "), !FileManager.default.fileExists(atPath: arguments[0]) {
@@ -77,7 +83,7 @@ public struct SavedCommand: Codable, Hashable, Sendable {
             let received = server.members.dropFirst().compactMap { ProcessTable.command($0.pid)?.arguments }
             arguments = Self.restoringSeparator(arguments, received: received)
         }
-        self.init(arguments: arguments, directory: server.top.cwd, port: command.port)
+        self.init(arguments: arguments, directory: top.cwd, port: command.port)
     }
 
     /// npm's title drops the `--` in `npm run dev -- --port 4000`, and without it npm keeps the

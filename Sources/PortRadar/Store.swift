@@ -35,14 +35,38 @@ final class Store: ObservableObject {
         restore()
         Task {
             while !Task.isCancelled {
-                let result = await Task.detached(priority: .utility) { Servers.classify(ProcessTable.scan()) }.value
+                let result = await scan()
                 apply(result.servers.filter(Debug.includes), others: result.others)
                 takeShots()
                 Debug.tick(self)
-                try? await Task.sleep(for: .seconds(2))
+                let rest = Task { [pace] in _ = try? await Task.sleep(for: .seconds(pace), tolerance: .seconds(pace / 4)) }
+                nap = rest
+                await rest.value
             }
         }
     }
+
+    private let docker = Docker()
+
+    private func scan() async -> (servers: [DevServer], others: [OtherPort]) {
+        await Task.detached(priority: .utility) { [docker] in
+            let found = Servers.classify(ProcessTable.scan())
+            let containers = await docker.containers(for: found.others)
+            return containers.isEmpty ? found : Servers.adding(containers, to: found.servers, found.others)
+        }.value
+    }
+
+    private var nap: Task<Void, Never>?
+
+    /// Slower while windows cover the board, unless something is in the middle of changing.
+    private var pace: Double {
+        let busy = sites.contains { $0.state == .starting || $0.state == .stopping }
+        let pace: Double = busy || boardIsVisible() ? 2 : 6
+        return ProcessInfo.processInfo.isLowPowerModeEnabled ? pace * 2 : pace
+    }
+
+    /// Ends the current pause, so the board is fresh the moment it is seen or used.
+    func scanNow() { nap?.cancel() }
 
     // MARK: Scanning
 
@@ -58,7 +82,8 @@ final class Store: ObservableObject {
             if site.portHolder != holder { site.portHolder = holder }
         }
         // A server that ended by itself and cannot be started again leaves nothing useful behind.
-        list.removeAll { !$0.isRunning && $0.command == nil && $0.state == .stopped }
+        // One you hid or gave its own preview page is kept, so `docker compose down` does not lose that choice.
+        list.removeAll { !$0.isRunning && $0.command == nil && $0.state == .stopped && !$0.hidden && $0.previewPath == "/" }
         list.sort { ($0.port, $0.root) < ($1.port, $1.root) }
         if list.map(\.id) != sites.map(\.id) { sites = list }
         if self.others != others { self.others = others }
@@ -67,7 +92,7 @@ final class Store: ObservableObject {
     }
 
     private func update(_ site: Site, with server: DevServer) {
-        let isNew = site.server?.listener.started != server.listener.started || site.server?.listener.pid != server.listener.pid
+        let isNew = site.server?.instance != server.instance
         site.server = server
         site.lastSeen = Date()
         if site.memory != server.memory { site.memory = server.memory }
@@ -79,14 +104,18 @@ final class Store: ObservableObject {
             site.failedProbes = 0
             site.nextProbe = .distantPast
             site.set(.starting)
-            site.watcher = FolderWatcher(folder: Project.watchRoot(site.root)) { [weak self, weak site] in
+            // A container that shares no folder runs a copy of the code, so edits here cannot change its page.
+            let isShared = server.container.map { !$0.mounts.isEmpty } ?? true
+            if isShared, let folder = site.folder { site.watcher = FolderWatcher(folder: Project.watchRoot(folder)) { [weak self, weak site] in
                 MainActor.assumeIsolated {
                     guard let self, let site, site.image != nil || site.overlayError != nil || site.httpError != nil else { return }
                     site.needsShot = true
+                    site.changedAt = Date()
                     self.takeShots()
                 }
-            }
+            } }
         }
+        if let time = site.lookAgain, time <= Date() { site.lookAgain = nil; site.needsShot = true }
         // While broken, look again now and then: some fixes, like starting a database, change no file.
         if site.isBroken, site.image != nil || site.overlayError != nil, Date().timeIntervalSince(site.lastShot) > 10 { site.needsShot = true }
         if site.state != .stopping, !site.probing, site.nextProbe <= Date() { probe(site) }
@@ -98,6 +127,10 @@ final class Store: ObservableObject {
             site.memory = 0
             site.reset()
             site.set(.stopped)
+            if let container = site.container {
+                // After `docker compose down` or with `--rm` there is nothing left to start.
+                Task { if await Docker.wasRemoved(container), !site.isRunning, site.command?.container == container { site.command = nil } }
+            }
         } else if site.state == .starting, Date().timeIntervalSince(site.stateSince) > 45 {
             site.set(.failedToStart)
         }
@@ -108,7 +141,7 @@ final class Store: ObservableObject {
     /// Asks for the home page. Rarely while healthy, so dev-server logs stay readable.
     private func probe(_ site: Site) {
         site.probing = true
-        let server = site.server?.listener
+        let instance = site.server?.instance
         Task {
             defer { site.probing = false }
             let began = Date()
@@ -116,7 +149,7 @@ final class Store: ObservableObject {
             request.setValue("text/html,application/json;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
             do {
                 let (data, response) = try await session.data(for: request)
-                guard site.server?.listener == nil || site.server?.listener.pid == server?.pid, site.isRunning else { return }
+                guard site.isRunning, site.server?.instance == instance else { return }
                 let http = response as? HTTPURLResponse
                 let status = http?.statusCode ?? 0
                 site.failedProbes = 0
@@ -133,10 +166,16 @@ final class Store: ObservableObject {
                 }
                 site.nextProbe = Date().addingTimeInterval(site.httpError == nil ? 30 : 4)
             } catch {
-                guard site.isRunning else { return }
+                guard site.isRunning, site.server?.instance == instance else { return }
                 let code = (error as? URLError)?.code
+                // Docker accepts connections for a container even while nothing inside is listening, then hangs up.
+                let hungUp = site.container != nil && code == .networkConnectionLost
                 if code == .timedOut || code == .cannotConnectToHost {
                     site.failedProbes += 1
+                } else if hungUp {
+                    // Give a new container time to install and compile before calling it stuck.
+                    if site.state != .starting { site.failedProbes += 1 }
+                    else if Date().timeIntervalSince(site.stateSince) > 45 { site.failedProbes = 3 }
                 } else {
                     // Listening, but not speaking HTTP. That is healthy, just not a page.
                     site.failedProbes = 0
@@ -163,23 +202,32 @@ final class Store: ObservableObject {
     func takeShots() {
         guard !shooting else { return }
         let due = sites.filter { $0.needsShot && $0.isRunning && $0.state != .stopping && Date().timeIntervalSince($0.lastShot) >= pause }
-        guard let site = due.min(by: { $0.lastShot < $1.lastShot }), let server = site.server?.listener else { return }
+        guard let site = due.min(by: { $0.lastShot < $1.lastShot }), let server = site.server else { return }
         shooting = true
         site.needsShot = false   // a change during the shot asks for another
+        // A photo this soon after an edit can beat the dev server to it and show the old page, so check once more.
+        // File changes take longer to reach a container.
+        let settles: TimeInterval = site.container == nil ? 1.5 : 4
+        site.lookAgain = Date().timeIntervalSince(site.changedAt) < settles ? site.changedAt.addingTimeInterval(settles + 1) : nil
         Task {
             let shot = await camera.shoot(site.url)
             shooting = false
             shotCount += 1
             site.lastShot = Date()
-            if site.server?.listener.pid == server.pid, site.server?.listener.started == server.started, let shot {
+            if site.server?.instance == server.instance, let shot {
                 Debug.record(shot.overlay)
-                site.overlayError = shot.overlay.map { .parse(title: $0["title"] ?? "Build failed", message: $0["message"] ?? "", file: $0["file"] ?? "", root: site.root) }
+                let onThisMac = { (text: String?) in server.container?.hostPaths(in: text ?? "") ?? text ?? "" }
+                site.overlayError = shot.overlay.map { .parse(title: $0["title"] ?? "Build failed", message: onThisMac($0["message"]), file: onThisMac($0["file"]), root: site.root) }
                 if let status = shot.status {
                     site.httpError = status >= 500 ? SiteError(title: "Error \(status)", message: "The page fails to load.") : nil
                 }
                 if let image = shot.image, !site.isBroken || site.overlayError == nil { site.image = image }
+                site.failedShots = 0
                 site.refreshHealth()
                 changed()
+            } else if site.isRunning, site.failedShots < 3 {
+                site.failedShots += 1
+                site.lookAgain = Date().addingTimeInterval(3)
             }
             takeShots()
         }
@@ -210,6 +258,14 @@ final class Store: ObservableObject {
         site.command = SavedCommand(server) ?? site.command
         site.set(.stopping)
         changed()
+        if let container = server.container?.ref {
+            Task {
+                do { try await Docker.stop(container, force: force); await docker.forget(); markGone(site) } catch { site.set(.refusedToStop) }
+                changed()
+                save()
+            }
+            return
+        }
         Task {
             // Rescan first, so workers started since the last scan are included.
             let fresh = await Task.detached { Servers.classify(ProcessTable.scan()).servers.first { $0.id == server.id } }.value
@@ -225,8 +281,39 @@ final class Store: ObservableObject {
     func start(_ site: Site) {
         guard !site.isRunning, let command = site.command, site.portHolder == nil else { return }
         site.set(.starting)
+        site.startProblem = nil
+        if let container = command.container {
+            Task {
+                do { try await Docker.start(container) } catch {
+                    site.startProblem = switch error as? DockerError {
+                    case .notRunning: "Docker is not running. Open it, then try again."
+                    case .removed: "This container was removed. Create it again from a terminal."
+                    case .failed(let reason): reason
+                    case nil: nil
+                    }
+                    site.set(.failedToStart)
+                }
+                await docker.forget()
+                scanNow()
+                changed()
+            }
+            changed()
+            return
+        }
         do { try Control.start(command, log: site.log) } catch { site.set(.failedToStart) }
         changed()
+    }
+
+    func openLog(_ site: Site) {
+        guard let container = site.container else { NSWorkspace.shared.open(site.log); return }
+        Task {
+            let text: Data
+            do { text = try await Docker.log(of: container) } catch { text = Data("Docker could not provide the log of \(container.name).\n".utf8) }
+            try? FileManager.default.createDirectory(at: Self.logs, withIntermediateDirectories: true)
+            guard (try? text.write(to: site.log, options: .atomic)) != nil else { return }
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: site.log.path)
+            NSWorkspace.shared.open(site.log)
+        }
     }
 
     func toggleHidden(_ site: Site) { site.hidden.toggle(); objectWillChange.send(); changed(); save() }
@@ -248,7 +335,7 @@ final class Store: ObservableObject {
 
     private func restore() {
         guard !Debug.isFiltering, let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([Saved].self, from: data) else { return }
-        sites = saved.filter { $0.lastSeen > Date().addingTimeInterval(-7 * 86400) && FileManager.default.fileExists(atPath: $0.root) }.map {
+        sites = saved.filter { $0.lastSeen > Date().addingTimeInterval(-7 * 86400) && ($0.root.hasPrefix("docker:") || FileManager.default.fileExists(atPath: $0.root)) }.map {
             let site = Site(id: DevServer.id(root: $0.root, port: $0.port), root: $0.root, port: $0.port, name: $0.name, branch: $0.branch, previewPath: $0.previewPath ?? "/")
             site.command = $0.command; site.hidden = $0.hidden; site.lastSeen = $0.lastSeen
             site.set(.stopped)

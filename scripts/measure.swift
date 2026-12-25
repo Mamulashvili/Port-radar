@@ -29,6 +29,7 @@ func usage(_ pid: pid_t) -> (cpu: Double, memory: Double, wakeups: UInt64) {
 
 let before = Dictionary(uniqueKeysWithValues: processes().map { ($0, usage($0)) })
 Thread.sleep(forTimeInterval: seconds)
+guard kill(app, 0) == 0 else { print("  It quit while being measured, so there is no result."); exit(1) }
 var cpu = 0.0, memory = 0.0, wakeups = 0.0
 for pid in processes().sorted() {
     let now = usage(pid), then = before[pid] ?? (0, 0, 0)
