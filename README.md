@@ -50,7 +50,9 @@ Previews are photos, not live pages. One hidden browser takes them in turn when 
 | Two real Next.js sites, idle | Memory | CPU of one core |
 |---|---|---|
 | Live previews (first version) | 1,009 to 1,307 MB | 8 to 38% |
-| Photos (now) | 30 MB | under 2% |
+| Photos (now) | 45 to 65 MB | under 2% |
+
+Taking a photo opens the page for a few seconds. With three real sites photographed in a row, memory peaked near 500 MB and was back to 50 MB about 15 seconds after launch. Heavier pages cost more. In a 50-second test of constant edits to a small site, the app's own memory did not grow.
 
 Measure it yourself while the app runs: `scripts/measure.sh`
 
