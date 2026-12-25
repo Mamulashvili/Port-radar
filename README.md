@@ -4,12 +4,17 @@
 
 A live board of your local sites, on the macOS desktop. Each card shows the real page, and turns into the error when the site breaks.
 
-## Run it
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/board-dark.png">
+  <img src="assets/board-light.png" alt="Six cards: four running sites with previews, one stopped, and one showing a build error with its file and line">
+</picture>
 
-    scripts/bundle.sh
-    open "dist/Port Radar.app"
+## Install
 
-Needs macOS 14 or later, and Xcode to build. The app has no Dock icon: look for the radar icon in the menu bar.
+1. Download the zip from the [latest release](https://github.com/Mamulashvili/Port-radar/releases/latest) and open it.
+2. Drag **Port Radar** to Applications and open it.
+
+Needs macOS 14 or later, on Apple silicon or Intel. The app has no Dock icon: look for the radar icon in the menu bar.
 
 ## What it does
 
@@ -41,16 +46,16 @@ Port Radar talks to Docker only while one of its ports is open: when a port chan
 - Previews are signed out, so a site behind a login shows its sign-in page.
 - Start commands are saved in `~/Library/Application Support/PortRadar/sites.json`, readable only by you.
 - Nothing is sent anywhere.
-- It cannot run in the App Sandbox, so it cannot be sold in the Mac App Store. Sharing a build needs a Developer ID and notarization.
+- It is not in the Mac App Store. Apps there must run in Apple's sandbox, which hides every other process, so Port Radar would find nothing.
 
 ## Performance
 
 Previews are photos, not live pages. One hidden browser takes them in turn when source files change, then closes. While nothing changes, no page is open.
 
-| Two real Next.js sites, idle | Memory | CPU of one core |
+| Real sites, idle | Memory | CPU of one core |
 |---|---|---|
 | Live previews (first version) | 1,009 to 1,307 MB | 8 to 38% |
-| Photos (now) | 45 to 65 MB | under 2% |
+| Photos (now) | 45 to 65 MB | 0.6 to 1.8% |
 
 Taking a photo opens the page for a few seconds. With three real sites photographed in a row, memory peaked near 500 MB and was back to 50 MB about 15 seconds after launch. Heavier pages cost more. In a 50-second test of constant edits to a small site, the app's own memory did not grow.
 
@@ -61,6 +66,8 @@ Measure it yourself while the app runs: `scripts/measure.sh`
 - `Sources/PortRadarCore`: scanning, project names, stop and start, error parsing. No UI.
 - `Sources/PortRadar`: the board, previews and menu.
 - `swift test` runs the engine tests.
+- `scripts/bundle.sh` builds `dist/Port Radar.app` for your own Mac. Needs Xcode.
+- `scripts/release.sh <version>` builds a signed and notarized download.
 - `scripts/icon.sh` rebuilds the app icon from `assets/logo.svg`.
 
 ## License

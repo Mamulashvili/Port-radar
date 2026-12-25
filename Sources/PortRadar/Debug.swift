@@ -58,14 +58,22 @@ enum Debug {
     }
 
     private static func write(_ view: NSView, _ backdrop: NSColor, to url: URL) {
-        guard let layer = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: layer)
-        let image = NSImage(size: view.bounds.size, flipped: view.isFlipped) { bounds in
-            backdrop.setFill(); bounds.fill()
-            layer.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            return true
+        // Twice the size, so pictures for the README stay sharp.
+        let size = view.bounds.size
+        func canvas() -> NSBitmapImageRep? {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            rep?.size = size
+            return rep
         }
-        guard let data = image.tiffRepresentation, let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return }
+        guard let layer = canvas(), let result = canvas() else { return }
+        view.cacheDisplay(in: view.bounds, to: layer)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: result)
+        NSGradient(starting: backdrop, ending: backdrop.blended(withFraction: 0.35, of: .systemPurple) ?? backdrop)?.draw(in: NSRect(origin: .zero, size: size), angle: -35)
+        layer.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = result.representation(using: .png, properties: [:]) else { return }
         try? png.write(to: url)
     }
     #else
