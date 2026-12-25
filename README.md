@@ -60,3 +60,7 @@ Measure it yourself while the app runs: `scripts/measure.sh`
 - `Sources/PortRadar`: the board, previews and menu.
 - `swift test` runs the engine tests.
 - `scripts/icon.sh` rebuilds the app icon from `assets/logo.svg`.
+
+## License
+
+Free to use, change and share under the [MIT License](LICENSE).
