@@ -11,6 +11,12 @@ A live board of your local sites, on the macOS desktop. Each card shows the real
 
 ## Install
 
+With [Homebrew](https://brew.sh):
+
+    brew install --cask mamulashvili/tap/port-radar
+
+Or by hand:
+
 1. Download the zip from the [latest release](https://github.com/Mamulashvili/Port-radar/releases/latest) and open it.
 2. Drag **Port Radar** to Applications and open it.
 

@@ -28,3 +28,11 @@ rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 spctl --assess --type execute --verbose "$APP"
 echo "Ready: $ZIP"
+
+# The Homebrew recipe lives in its own repository, expected next to this one.
+CASK="../homebrew-tap/Casks/port-radar.rb"
+if [ -f "$CASK" ]; then
+  SHA="$(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
+  sed -i '' -e "s/^  version \".*\"/  version \"$VERSION\"/" -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" "$CASK"
+  echo "Updated $CASK. Commit and push it after the GitHub release is public."
+fi
